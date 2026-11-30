@@ -441,3 +441,31 @@ class TestCleanShutdown:
         assert svc._thread is None
         fake_nc.drain.assert_awaited_once()
         assert [r["message"] for r in records] == []
+
+
+# ---------------------------------------------------------------------------
+# TLS selection (nats-py >= 2.17 makes tls= mean "TLS required")
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "nats://127.0.0.1:4222",
+        "nats://localhost:4222",
+        "nats://[::1]:4222",
+        "nats://LOCALHOST:4222",
+    ],
+)
+def test_tls_for_loopback_url_is_none(url):
+    from lightfall_utils.ipc.service import _tls_for_url
+
+    assert _tls_for_url(url) is None
+
+
+def test_tls_for_remote_url_is_default_context():
+    import ssl
+
+    from lightfall_utils.ipc.service import _tls_for_url
+
+    assert isinstance(_tls_for_url("nats://broker.example.org:4222"), ssl.SSLContext)

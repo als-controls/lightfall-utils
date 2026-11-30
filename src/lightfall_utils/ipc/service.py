@@ -15,6 +15,7 @@ import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlparse
 
 import nats
 import nats.errors
@@ -28,6 +29,24 @@ from lightfall_utils.ipc.trust import TrustManager, TrustState
 from lightfall_utils.threads import initialize_main_thread_invoker, invoke_in_main_thread
 
 __all__ = ["IPCService", "ActionInfo", "EventInfo", "_ActionHandle"]
+
+_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def _tls_for_url(url: str) -> ssl.SSLContext | None:
+    """TLS context for connecting to *url*: None for a loopback broker.
+
+    nats-py >= 2.17 (nats-io/nats.py#1118) treats a ``tls=`` context as
+    "TLS required" and no longer falls back to plaintext, so passing one to a
+    plaintext local nats-server fails with SecureConnWantedError. Loopback
+    brokers get no context (the old effective behaviour); others keep the
+    default context. Mirrors ``lightfall.services.manager``.
+    """
+    try:
+        host = urlparse(url).hostname or ""
+    except ValueError:
+        host = ""
+    return None if host in _LOCAL_HOSTS else ssl.create_default_context()
 
 
 # ---------------------------------------------------------------------------
@@ -776,7 +795,7 @@ class IPCService(QObject):
     async def _connect_and_serve(self) -> None:
         """Open NATS connection, re-subscribe, then wait for shutdown."""
         try:
-            tls_ctx = ssl.create_default_context()
+            tls_ctx = _tls_for_url(self._nats_url)
             self._nc = await nats.connect(
                 self._nats_url,
                 **self._capability.connect_kwargs(),
