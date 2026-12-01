@@ -192,8 +192,9 @@ class TestQThreadFuture:
         """
         from loguru import logger
 
-        # A finished thread — terminate() on it is a harmless no-op, so this
-        # test exercises the logging without risking interpreter corruption.
+        # A finished thread: QThreadFuture.terminate() logs, then skips the
+        # native QThread::terminate() (see test below), so this exercises the
+        # logging without risking interpreter corruption.
         future = QThreadFuture(lambda: None)
         future.start()
         future.wait(1000)
@@ -206,6 +207,27 @@ class TestQThreadFuture:
             logger.remove(sink_id)
 
         assert any("antipattern" in m.lower() for m in messages)
+
+    def test_terminate_skips_native_call_on_finished_thread(self, qapp, monkeypatch) -> None:
+        """terminate() on a finished thread must not reach QThread::terminate().
+
+        Qt never clears the native thread id once a thread finishes, so the
+        native call would pthread_cancel() a stale, already-joined pthread_t on
+        Linux. That is undefined behaviour and segfaulted CI intermittently
+        (Python 3.13 leg, tests/test_threads.py::test_terminate_logs_antipattern_warning).
+        """
+        from PySide6.QtCore import QThread
+
+        native_calls: list[object] = []
+        monkeypatch.setattr(QThread, "terminate", lambda self: native_calls.append(self))
+
+        future = QThreadFuture(lambda: None)
+        future.start()
+        assert future.wait(1000) is True
+
+        future.terminate()
+
+        assert native_calls == []
 
     def test_context_manager(self, qapp) -> None:
         """Test context manager usage."""

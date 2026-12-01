@@ -750,6 +750,13 @@ class QThreadFuture(QThread):
             self._name,
             "".join(traceback.format_stack()[:-1]),
         )
+        if not self.isRunning():
+            # Qt (6.12, unix) never clears the native thread id when a thread
+            # finishes, so QThread::terminate() on a finished, already-joined
+            # thread pthread_cancel()s a stale pthread_t: undefined behaviour
+            # that intermittently segfaults (or hits an unrelated thread that
+            # reused the handle). Nothing to terminate, so stop here.
+            return
         super().terminate()
 
     def report_progress(self, current: float, minimum: float = 0, maximum: float = 100) -> None:
