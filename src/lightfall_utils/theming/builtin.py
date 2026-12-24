@@ -13,12 +13,16 @@ This module contains the default themes that ship with lightfall-utils:
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from lightfall_utils.theming.provider import ThemeDefinition, ThemeProvider
 
 if TYPE_CHECKING:
     from lightfall_utils.theming.manager import ThemeColors
+
+
+_ASSETS = Path(__file__).resolve().parent / "assets"
 
 
 class LightThemePlugin(ThemeProvider):
@@ -189,6 +193,9 @@ class IslandsThemePlugin(ThemeProvider):
             border=c._BORDER,
             connected="#3FB950",
             disconnected="#5C2323",
+            # The theme is designed for the Islands layout, so it is on by
+            # default; a saved user preference still overrides it.
+            islands_layout=True,
             # No css_overrides: the islands aesthetic now comes from the
             # Islands-mode toggle (generate_islands_stylesheet), applied on top
             # of this palette when enabled — consistent across all themes.
@@ -327,10 +334,46 @@ QComboBox:focus {{
     border-color: {c._ACCENT};
 }}
 
-QComboBox::drop-down {{
-    border: none;
-    border-top-right-radius: 6px;
-    border-bottom-right-radius: 6px;
+/* No QComboBox::drop-down rule here on purpose: once that sub-control is
+   styled Qt stops drawing the default arrow, and a ::down-arrow image would
+   have to be recolored per theme. The widget style keeps drawing the arrow. */
+
+/* --------------------------------------------------------------------------
+   Check boxes (QCheckBox and checkable items in views) — the widget style
+   draws these from the palette, which on dark themes gives an unchecked box
+   that is almost invisible. Draw them from the theme instead.
+   -------------------------------------------------------------------------- */
+QCheckBox::indicator, QGroupBox::indicator,
+QListView::indicator, QTreeView::indicator, QTableView::indicator {{
+    width: 14px;
+    height: 14px;
+    border-radius: 4px;
+    border: 1px solid {c._BORDER_HI};
+    background: {c._INPUT};
+}}
+
+QCheckBox::indicator:hover, QGroupBox::indicator:hover,
+QListView::indicator:hover, QTreeView::indicator:hover, QTableView::indicator:hover {{
+    border-color: {c._ACCENT};
+}}
+
+QCheckBox::indicator:checked, QGroupBox::indicator:checked,
+QListView::indicator:checked, QTreeView::indicator:checked, QTableView::indicator:checked {{
+    background: {c._ACCENT};
+    border-color: {c._ACCENT};
+    image: url({c._CHECK_ICON});
+}}
+
+QCheckBox::indicator:indeterminate,
+QListView::indicator:indeterminate, QTreeView::indicator:indeterminate, QTableView::indicator:indeterminate {{
+    background: {c._BORDER_HI};
+    border-color: {c._BORDER_HI};
+}}
+
+QCheckBox::indicator:disabled, QGroupBox::indicator:disabled,
+QListView::indicator:disabled, QTreeView::indicator:disabled, QTableView::indicator:disabled {{
+    border-color: {c._BORDER};
+    background: {c._SEA};
 }}
 
 QSpinBox, QDoubleSpinBox {{
@@ -555,6 +598,8 @@ class _IslandsPalette:
         self._BORDER_HI = _adjust(c.border, 18)  # focus/hover border
         self._ACCENT_HOVER = _adjust(c.primary, -16)
         self._ACCENT_PRESS = _adjust(c.primary, -32)
+        # White check mark on the accent fill; QSS url() wants forward slashes.
+        self._CHECK_ICON = (_ASSETS / "check.svg").as_posix()
 
 
 def generate_islands_stylesheet(colors: ThemeColors) -> str:

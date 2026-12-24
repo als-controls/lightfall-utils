@@ -243,10 +243,13 @@ class ThemeManager(QObject):
         self._colors = LIGHT_COLORS
         self._beamline_theme: BeamlineTheme | None = None
         self._stylesheet_contributors: list[Callable[[ThemeColors, bool, int], str]] = []
-        # Islands layout (rounded floating panel cards + islands aesthetic) is
-        # a user preference applied on top of any theme, not tied to the
-        # theme's colors. Off by default; host applications sync it from
-        # their preferences.
+        # Islands layout (rounded floating panel cards + islands aesthetic).
+        # ``_islands_preference`` is what the host asked for: True/False from
+        # a saved user setting, or None to follow the theme's own default
+        # (ThemeDefinition.islands_layout). ``_islands_mode`` is the resolved
+        # answer and the only thing the stylesheet and palette look at.
+        self._islands_preference: bool | None = None
+        self._theme_islands_default: bool = False
         self._islands_mode: bool = False
         # Base UI font point size. Carried in the generated stylesheet (not
         # just pushed via QApplication.setFont) so a runtime change re-polishes
@@ -331,24 +334,53 @@ class ThemeManager(QObject):
 
     @property
     def islands_mode(self) -> bool:
-        """Whether the Islands layout is applied (independent of the theme)."""
+        """Whether the Islands layout is in effect.
+
+        The host's preference when one is set, else the current theme's
+        ``islands_layout`` default (off for themes without an opinion).
+        """
         return self._islands_mode
 
-    def set_islands_mode(self, enabled: bool) -> None:
-        """Enable/disable the Islands layout for any theme.
+    @property
+    def islands_preference(self) -> bool | None:
+        """The host's Islands-layout preference: True/False, or None to follow the theme."""
+        return self._islands_preference
+
+    def set_islands_mode(self, enabled: bool | None) -> None:
+        """Choose the Islands layout for any theme, or let the theme decide.
 
         Re-applies the stylesheet (regenerated with the new flag) via the
-        theme_changed signal, the same path a theme switch uses.
+        theme_changed signal, the same path a theme switch uses, when the
+        resolved layout actually changes.
 
         Args:
             enabled: True to apply rounded floating panel cards on a sea
-                canvas; False for a flat layout.
+                canvas; False for a flat layout; None to follow the current
+                theme's ``islands_layout`` default (a user who has saved an
+                explicit choice should never be passed None).
         """
-        if enabled == self._islands_mode:
-            return
-        self._islands_mode = enabled
-        logger.info("Islands layout {}", "enabled" if enabled else "disabled")
-        self.theme_changed.emit(self._theme_name)
+        self._islands_preference = None if enabled is None else bool(enabled)
+        self._refresh_islands_mode(emit=True)
+
+    def _resolve_islands_mode(self) -> bool:
+        if self._islands_preference is not None:
+            return self._islands_preference
+        return self._theme_islands_default
+
+    def _refresh_islands_mode(self, *, emit: bool) -> bool:
+        """Recompute the resolved layout; return True if it changed.
+
+        With ``emit`` the change is announced through theme_changed; callers
+        that are about to emit it anyway (a theme switch) pass False.
+        """
+        resolved = self._resolve_islands_mode()
+        if resolved == self._islands_mode:
+            return False
+        self._islands_mode = resolved
+        logger.info("Islands layout {}", "enabled" if resolved else "disabled")
+        if emit:
+            self.theme_changed.emit(self._theme_name)
+        return True
 
     @property
     def base_font_size(self) -> int:
@@ -510,6 +542,7 @@ class ThemeManager(QObject):
                 definition = plugin.get_theme_definition()
                 self._colors = ThemeColors.from_definition(definition)
                 self._css_overrides = definition.css_overrides
+                self._theme_islands_default = bool(definition.islands_layout)
             else:
                 # Theme not in registry, use fallback
                 self._use_fallback_colors()
@@ -521,10 +554,14 @@ class ThemeManager(QObject):
         if self._beamline_theme:
             self._apply_beamline_colors()
 
+        # The theme may carry a layout default; the caller emits theme_changed.
+        self._refresh_islands_mode(emit=False)
+
         self.colors_changed.emit()
 
     def _use_fallback_colors(self) -> None:
         """Use fallback colors when registry is not available."""
+        self._theme_islands_default = False
         fallback = _FALLBACK_COLORS.get(self._effective_theme_name)
         if fallback:
             self._colors = ThemeColors(**vars(fallback))
@@ -616,13 +653,25 @@ class ThemeManager(QObject):
 
         logger.debug("Applied {} theme to application", self._effective_theme_name)
 
+    def _window_color(self, *, light: bool) -> QColor:
+        """The Window role: the app canvas behind panels.
+
+        Themes that declare ``islands_layout=True`` follow the layout: the sea
+        (gaps between floating cards) while Islands is on, the plain background
+        when the user turns the layout off. Every other theme keeps its
+        historical value (dark: sea, light: background) so they look exactly as
+        before. QDockWidget and QMainWindow paint from this role directly,
+        ignoring QSS.
+        """
+        if self._theme_islands_default:
+            return QColor(self._colors.sea if self._islands_mode else self._colors.background)
+        return QColor(self._colors.background if light else self._colors.sea)
+
     def _apply_dark_palette(self, app: QApplication) -> None:
         """Apply a dark color palette to the application."""
         palette = QPalette()
 
-        # Window color = sea (the app background / gaps between panels).
-        # QDockWidget paints from this role directly, ignoring QSS.
-        palette.setColor(QPalette.ColorRole.Window, QColor(self._colors.sea))
+        palette.setColor(QPalette.ColorRole.Window, self._window_color(light=False))
         palette.setColor(QPalette.ColorRole.WindowText, QColor(self._colors.text))
         palette.setColor(QPalette.ColorRole.Base, QColor(self._colors.surface))
         palette.setColor(QPalette.ColorRole.AlternateBase, QColor(self._colors.background))
@@ -646,6 +695,7 @@ class ThemeManager(QObject):
         palette.setColor(QPalette.ColorRole.Link, QColor(self._colors.primary))
         palette.setColor(QPalette.ColorRole.LinkVisited, QColor(self._colors.secondary))
 
+        self._fill_palette_shades(palette)
         app.setPalette(palette)
 
     def _apply_light_palette(self, app: QApplication) -> None:
@@ -653,7 +703,7 @@ class ThemeManager(QObject):
         palette = QPalette()
 
         # Window colors
-        palette.setColor(QPalette.ColorRole.Window, QColor(self._colors.background))
+        palette.setColor(QPalette.ColorRole.Window, self._window_color(light=True))
         palette.setColor(QPalette.ColorRole.WindowText, QColor(self._colors.text))
         palette.setColor(QPalette.ColorRole.Base, QColor("#ffffff"))
         palette.setColor(QPalette.ColorRole.AlternateBase, QColor(self._colors.surface))
@@ -677,7 +727,57 @@ class ThemeManager(QObject):
         palette.setColor(QPalette.ColorRole.Link, QColor(self._colors.primary))
         palette.setColor(QPalette.ColorRole.LinkVisited, QColor(self._colors.secondary))
 
+        self._fill_palette_shades(palette)
         app.setPalette(palette)
+
+    def _fill_palette_shades(self, palette: QPalette) -> None:
+        """Fill the 3D-shade roles and the Disabled group from the theme.
+
+        ``QPalette()`` starts from Qt's platform defaults (a light grey
+        palette), so any role the theme does not set leaks those defaults:
+        ``palette(mid)`` in a stylesheet came out #b8b8b8 under every dark
+        theme, and disabled text stayed Qt's grey. Every role is derived from
+        the theme's own colors so no theme is left half-filled.
+
+        Shades step from the surface (what buttons and panels are painted
+        with) toward the secondary text color, which is the theme's own
+        "muted" direction regardless of light or dark. The ratios keep the
+        Light theme close to what Qt supplied before.
+        """
+        c = self._colors
+        role = QPalette.ColorRole
+        group = QPalette.ColorGroup
+
+        if self.is_dark:
+            # Lighter-than-surface roles pick up the border; darker ones sink
+            # toward the background and below it.
+            light = self._blend(c.border, c.text_secondary, 0.35)
+            midlight = self._blend(c.surface, c.border, 0.5)
+            mid = c.border
+            dark = c.background
+            shadow = self._adjust_color(c.background, -16)
+        else:
+            light = self._adjust_color(c.surface, 40)
+            midlight = self._blend(c.surface, c.text_secondary, 0.2)
+            mid = self._blend(c.surface, c.text_secondary, 0.4)
+            dark = self._blend(c.surface, c.text_secondary, 0.6)
+            shadow = c.text_secondary
+
+        palette.setColor(role.Light, QColor(light))
+        palette.setColor(role.Midlight, QColor(midlight))
+        palette.setColor(role.Mid, QColor(mid))
+        palette.setColor(role.Dark, QColor(dark))
+        palette.setColor(role.Shadow, QColor(shadow))
+
+        # Disabled group: muted text that still reads against the surface,
+        # and a quiet selection color instead of the live accent.
+        disabled_text = QColor(self._blend(c.text_secondary, c.surface, 0.4))
+        for text_role in (role.Text, role.WindowText, role.ButtonText, role.PlaceholderText):
+            palette.setColor(group.Disabled, text_role, disabled_text)
+        palette.setColor(group.Disabled, role.Highlight, QColor(c.border))
+        palette.setColor(group.Disabled, role.HighlightedText, QColor(c.text_secondary))
+        palette.setColor(group.Disabled, role.Base, QColor(c.surface))
+        palette.setColor(group.Disabled, role.Button, QColor(c.surface))
 
     def add_stylesheet_contributor(
         self, contributor: Callable[[ThemeColors, bool, int], str]
@@ -986,6 +1086,19 @@ QHeaderView::section {{
                 logger.exception("Stylesheet contributor {} failed", contributor)
 
         return base_stylesheet
+
+    @staticmethod
+    def _blend(color_a: str, color_b: str, t: float) -> str:
+        """Mix two hex colors in RGB: ``t`` = 0 gives ``color_a``, 1 gives ``color_b``."""
+        a = QColor(color_a)
+        b = QColor(color_b)
+        t = max(0.0, min(1.0, t))
+        mixed = QColor(
+            round(a.red() + (b.red() - a.red()) * t),
+            round(a.green() + (b.green() - a.green()) * t),
+            round(a.blue() + (b.blue() - a.blue()) * t),
+        )
+        return mixed.name()
 
     @staticmethod
     def _adjust_color(color: str, amount: int) -> str:
