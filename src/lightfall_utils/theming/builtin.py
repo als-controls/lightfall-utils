@@ -189,6 +189,9 @@ class IslandsThemePlugin(ThemeProvider):
             border=c._BORDER,
             connected="#3FB950",
             disconnected="#5C2323",
+            # The theme is designed for the Islands layout, so it is on by
+            # default; a saved user preference still overrides it.
+            islands_layout=True,
             # No css_overrides: the islands aesthetic now comes from the
             # Islands-mode toggle (generate_islands_stylesheet), applied on top
             # of this palette when enabled — consistent across all themes.

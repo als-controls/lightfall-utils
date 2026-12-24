@@ -25,6 +25,11 @@ class ThemeDefinition:
         border: Border/divider color.
         connected: Connected state color (defaults to success).
         disconnected: Disconnected state color (defaults to error).
+        sea: Visible gap behind floating panels in the Islands layout.
+        islands_layout: Whether the theme wants the Islands layout (rounded
+            floating panel cards on a sea canvas) when the user has not
+            chosen one. None (the default) means "no opinion", read as off.
+            An explicit user preference always wins over this default.
         css_overrides: Optional CSS rules to append after base stylesheet.
     """
 
@@ -47,6 +52,10 @@ class ThemeDefinition:
     # Islands layout: "sea" is the visible gap behind floating panels.
     # When empty, falls back to background (non-Islands themes unchanged).
     sea: str = ""
+
+    # Layout the theme is designed for. ThemeManager uses it when the host has
+    # not set an islands preference (set_islands_mode(None)).
+    islands_layout: bool | None = None
 
     css_overrides: str = ""
 
