@@ -114,6 +114,26 @@ def test_islands_stylesheet_generation():
     assert LIGHT_COLORS.primary in css
 
 
+def test_islands_stylesheet_keeps_combo_arrows_and_draws_check_boxes():
+    """Styling QComboBox::drop-down makes Qt drop the default arrow, so the
+    Islands sheet must not touch it; check indicators are drawn from the theme
+    with a shipped check-mark image."""
+    import re
+    from pathlib import Path
+
+    from lightfall_utils.theming.builtin import generate_islands_stylesheet
+    from lightfall_utils.theming.manager import SLATE_COLORS
+
+    css = generate_islands_stylesheet(SLATE_COLORS)
+    rules = re.sub(r"/\*.*?\*/", "", css, flags=re.S)  # comments explain the rule; drop them
+    assert "QComboBox::drop-down" not in rules
+    assert "QComboBox::down-arrow" not in rules
+    assert "QListView::indicator" in css and "QCheckBox::indicator" in css
+    icon = css.split("image: url(", 1)[1].split(")", 1)[0]
+    assert "\\" not in icon  # QSS url() wants forward slashes
+    assert Path(icon).is_file() and icon.endswith("check.svg")
+
+
 # --- Islands layout: theme default vs host preference -----------------------
 
 
@@ -210,6 +230,34 @@ def test_window_role_follows_islands_layout(qapp):
     mgr.set_islands_mode(False)
     pal = _palette_after_apply(mgr, qapp)
     assert pal.color(QPalette.ColorRole.Window).name() == "#18181b"  # background
+
+
+@pytest.mark.parametrize(
+    ("theme_name", "expected_role"),
+    [("slate", "sea"), ("catppuccin_mocha", "sea"), ("light", "background")],
+)
+def test_other_themes_keep_their_window_role(qapp, theme_name, expected_role):
+    """Themes without islands_layout=True paint Window exactly as 0.3.x did
+    (dark: sea, light: background), whatever the layout preference."""
+    from PySide6.QtGui import QPalette
+
+    from lightfall_utils.theming import builtin
+
+    reg = ThemeRegistry.get_instance()
+    for cls in (
+        builtin.SlateThemePlugin,
+        builtin.CatppuccinMochaThemePlugin,
+        builtin.LightThemePlugin,
+    ):
+        reg.register(cls())
+    mgr = ThemeManager.get_instance()
+    mgr.set_theme_by_name(theme_name)
+    expected = getattr(mgr.colors, expected_role).lower()
+    assert mgr.colors.sea.lower() != mgr.colors.background.lower()  # a real distinction
+    for pref in (None, True, False):
+        mgr.set_islands_mode(pref)
+        pal = _palette_after_apply(mgr, qapp)
+        assert pal.color(QPalette.ColorRole.Window).name() == expected, (theme_name, pref)
 
 
 def test_flat_theme_window_role_is_unchanged(qapp):

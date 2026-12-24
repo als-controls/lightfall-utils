@@ -653,21 +653,25 @@ class ThemeManager(QObject):
 
         logger.debug("Applied {} theme to application", self._effective_theme_name)
 
-    def _window_color(self) -> QColor:
+    def _window_color(self, *, light: bool) -> QColor:
         """The Window role: the app canvas behind panels.
 
-        Islands layout: the sea (gaps between floating cards). Flat layout:
-        the plain background. Themes without a distinct sea get background
-        either way. QDockWidget and QMainWindow paint from this role directly,
+        Themes that declare ``islands_layout=True`` follow the layout: the sea
+        (gaps between floating cards) while Islands is on, the plain background
+        when the user turns the layout off. Every other theme keeps its
+        historical value (dark: sea, light: background) so they look exactly as
+        before. QDockWidget and QMainWindow paint from this role directly,
         ignoring QSS.
         """
-        return QColor(self._colors.sea if self._islands_mode else self._colors.background)
+        if self._theme_islands_default:
+            return QColor(self._colors.sea if self._islands_mode else self._colors.background)
+        return QColor(self._colors.background if light else self._colors.sea)
 
     def _apply_dark_palette(self, app: QApplication) -> None:
         """Apply a dark color palette to the application."""
         palette = QPalette()
 
-        palette.setColor(QPalette.ColorRole.Window, self._window_color())
+        palette.setColor(QPalette.ColorRole.Window, self._window_color(light=False))
         palette.setColor(QPalette.ColorRole.WindowText, QColor(self._colors.text))
         palette.setColor(QPalette.ColorRole.Base, QColor(self._colors.surface))
         palette.setColor(QPalette.ColorRole.AlternateBase, QColor(self._colors.background))
@@ -699,7 +703,7 @@ class ThemeManager(QObject):
         palette = QPalette()
 
         # Window colors
-        palette.setColor(QPalette.ColorRole.Window, self._window_color())
+        palette.setColor(QPalette.ColorRole.Window, self._window_color(light=True))
         palette.setColor(QPalette.ColorRole.WindowText, QColor(self._colors.text))
         palette.setColor(QPalette.ColorRole.Base, QColor("#ffffff"))
         palette.setColor(QPalette.ColorRole.AlternateBase, QColor(self._colors.surface))
